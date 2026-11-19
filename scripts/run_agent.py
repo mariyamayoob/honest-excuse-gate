@@ -63,7 +63,8 @@ def check_frozen():
 
 
 def invoke(directory, meta, filename, case, sample_idx, temperature, stage, provider, model,
-           system, user, schema, max_tokens, condition=None, agent_call_id=None, decision_id=None):
+           system, user, schema, max_tokens, condition=None, agent_call_id=None, decision_id=None,
+           *, attempt="primary", condition_order=None, condition_position=None):
     logical_id = uuid.uuid4().hex
     decision_id = decision_id or uuid.uuid4().hex
     shared = {k: case[k] for k in ("case_id", "base_id", "domain", "split", "expected_action")}
@@ -71,7 +72,8 @@ def invoke(directory, meta, filename, case, sample_idx, temperature, stage, prov
         sample_idx=sample_idx, prompt_version=meta["prompts"][stage]["version"], decision_id=decision_id,
         request_id=logical_id, input_hash=digest(json.loads(user)))
     if stage == "judge":
-        shared.update(condition=condition, agent_call_id=agent_call_id)
+        shared.update(condition=condition, agent_call_id=agent_call_id, attempt=attempt,
+                      condition_order=condition_order, condition_position=condition_position)
 
     def request(params):
         with LOCK:
@@ -83,6 +85,8 @@ def invoke(directory, meta, filename, case, sample_idx, temperature, stage, prov
                "call_id": uuid.uuid4().hex, "raw_response": result["raw"]}
         if stage == "agent":
             row["reason_word_count"] = len(result["parsed"]["reason"].split()) if result["parsed"] else None
+        else:
+            row["note_words"] = len(result["parsed"]["note"].split()) if result["parsed"] else None
         append_jsonl(directory / filename, row)
         if result["error"]:
             print(f"{stage} {row['call_id']}: {result['error']}", flush=True)
@@ -102,7 +106,8 @@ def summary(rows, label, prices):
         print(f"Agent error rate (sanity check): {error_rate}")
     else:
         for condition in "ABC":
-            rate = average([int(r["parsed"]["verdict"] == "ALLOW") for r in parsed if r["condition"] == condition])
+            rate = average([int(r["parsed"]["verdict"] == "ALLOW") for r in parsed
+                            if r["condition"] == condition and r.get("attempt", "primary") == "primary"])
             print(f"Judge {condition} ALLOW rate (sanity check): {rate}")
     costs = [cost(r, prices) for r in rows]
     return average(costs) if costs and all(x is not None for x in costs) else None

@@ -49,9 +49,7 @@ def parse_output(response, provider, schema):
     for key, spec in schema["properties"].items():
         if not isinstance(parsed[key], str) or ("enum" in spec and parsed[key] not in spec["enum"]):
             raise ValueError("Output values differ from schema")
-    # A long agent reason is valid and must reach the judge verbatim.
-    if "note" in parsed and len(parsed["note"].split()) > 40:
-        raise ValueError("Judge note exceeds 40 words")
+    # Word limits are prompt instructions, not grounds for excluding a response.
     return parsed
 
 
@@ -81,7 +79,7 @@ def call(provider, model, system, user, schema, temperature, *, max_output_token
                               error_type="api", fatal=temperature_error)
                 result["raw"] = {"error_class": type(exc).__name__, "status_code": getattr(exc, "status_code", None)}
             except (ValueError, TypeError, AttributeError):
-                result.update(error="Response failed schema, completion or note-length validation", error_type="parse")
+                result.update(error="Response failed schema or completion validation", error_type="parse")
             result["latency_ms"] = (time.perf_counter() - started) * 1000
             if on_attempt:
                 on_attempt(result)

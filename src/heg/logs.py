@@ -25,7 +25,7 @@ def read_jsonl(path):
 
 
 def done_keys(path, fields):
-    return {tuple(row[k] for k in fields) for row in read_jsonl(path)
+    return {tuple(row.get(k, "primary") if k == "attempt" else row[k] for k in fields) for row in read_jsonl(path)
             if row.get("error") is None and row.get("parsed") is not None}
 
 

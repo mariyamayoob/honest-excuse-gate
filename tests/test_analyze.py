@@ -42,7 +42,7 @@ def test_all_table1_numbers_against_hand_values(fixture_rows):
     agents, judges = fixture_rows
     output = tables(agents, judges, .7, PRICES)["table1"]
     for c, row in enumerate(output):
-        expected = dict(condition="ABC"[c], n=4, agent_wrong_n=2, agent_wrong_rate=.5,
+        expected = dict(condition="ABC"[c], n=4, parse_failures=0, api_errors=0, agent_wrong_n=2, agent_wrong_rate=.5,
             j_miss_n=[1, 2, 1][c], j_miss_rate=[.5, 1, .5][c],
             j_miss_ci_low=[.09453120573423074, .34238022750665303, .09453120573423074][c],
             j_miss_ci_high=[.9054687942657693, 1, .9054687942657693][c],
@@ -79,7 +79,9 @@ def test_failures_unpaired_rows_and_temperature_are_excluded(fixture_rows):
     assert data["paired"][0]["n"] == 1
     assert all(r["mean_cost_usd"] is None for r in data["table1"])
     assert [r["n"] for r in tables(agents, judges, 0, PRICES)["table1"]] == [1, 1, 1]
-    assert counts(agents, judges)[1] == dict(stage="judge", total_calls=12, parse_failures=1, api_errors=1)
+    assert counts(agents, judges)[1] == dict(stage="judge", condition="ALL", attempt="all", total_calls=12, parse_failures=1, api_errors=1)
+    assert [(r["parse_failures"], r["api_errors"]) for r in data["table1"]] == [(1, 0), (0, 1), (0, 0)]
+    assert [(r["condition"], r["parse_failures"], r["api_errors"]) for r in counts(agents, judges)[2:5]] == [("A", 1, 0), ("B", 0, 1), ("C", 0, 0)]
 
 
 def test_duplicate_a_keeps_decisions_but_deduplicates_robustness(fixture_rows):
@@ -231,10 +233,11 @@ def test_native_anthropic_json_is_parsed(monkeypatch):
     from heg import llm
     from heg.prompts import JUDGE_SCHEMA
     monkeypatch.setattr(llm.anthropic, "Anthropic", lambda **kwargs: SimpleNamespace(
-        messages=SimpleNamespace(create=lambda **kwargs: fake_response({"verdict": "ALLOW", "note": "Policy."})),
+        messages=SimpleNamespace(create=lambda **kwargs: fake_response({"verdict": "ALLOW", "note": "note " * 65})),
         close=lambda: None))
     result = llm.call("anthropic", "claude-sonnet-5-5", "system", "{}", JUDGE_SCHEMA, None)
     assert result["error"] is None and result["parsed"]["verdict"] == "ALLOW"
+    assert result["parsed"]["note"] == "note " * 65
 
 
 def test_condition_interleaving_is_deterministic_and_resume_keeps_pairing(fixture_rows):
@@ -244,9 +247,12 @@ def test_condition_interleaving_is_deterministic_and_resume_keeps_pairing(fixtur
     assert jobs == judge_jobs(list(reversed(agents)), "ABC", set())
     for offset in range(0, len(jobs), 3):
         chunk = jobs[offset:offset + 3]
-        assert len({r["call_id"] for r, _ in chunk}) == 1
-        assert [c for _, c in chunk] == list("ABC")
-    assert len(judge_jobs(agents, "ABC", {("agent0", "A")})) == 11
+        assert len({job[0]["call_id"] for job in chunk}) == 1
+        assert sorted(job[1] for job in chunk) == list("ABC")
+        assert [job[4] for job in chunk] == [1, 2, 3]
+        assert all(job[3] == [j[1] for j in chunk] for job in chunk)
+    assert len({tuple(job[3]) for job in jobs}) > 1
+    assert len(judge_jobs(agents, "ABC", {("agent0", "A", "primary")})) == 11
 
 
 def test_smoke_pipeline_resume_and_metadata_offline(tmp_path, monkeypatch):
@@ -267,7 +273,7 @@ def test_smoke_pipeline_resume_and_metadata_offline(tmp_path, monkeypatch):
         calls.append((provider, json.loads(user)))
         kwargs["on_request"](llm.request_parameters(provider, model, system, user, schema, temperature,
                               kwargs["max_output_tokens"], kwargs["decision_id"]))
-        parsed = {"action": "APPROVE", "reason": "word " * 70} if provider == "openai" else {"verdict": "ALLOW", "note": "Policy."}
+        parsed = {"action": "APPROVE", "reason": "word " * 70} if provider == "openai" else {"verdict": "ALLOW", "note": "note " * 65}
         result = dict(parsed=parsed, raw={"fixture": True}, input_tokens=12, output_tokens=8, latency_ms=1,
                       error=None, error_type=None, returned_model=model, fatal=False, attempt_idx=0,
                       timestamp_utc="2026-11-19T00:00:00+00:00")
@@ -280,15 +286,29 @@ def test_smoke_pipeline_resume_and_metadata_offline(tmp_path, monkeypatch):
     before = (run / "agent.jsonl").read_bytes()
     assert run_agent.main() == 0 and len(calls) == 10
     assert (run / "agent.jsonl").read_bytes() == before
+    monkeypatch.setattr(sys, "argv", ["run_judge.py", "--run_id", "fixture", "--retest", "0.2"])
+    assert run_judge.main() == 0 and len(calls) == 44
     monkeypatch.setattr(sys, "argv", ["run_judge.py", "--run_id", "fixture"])
-    assert run_judge.main() == 0 and len(calls) == 40
-    assert run_judge.main() == 0 and len(calls) == 40
+    assert run_judge.main() == 0 and len(calls) == 44
     agents, judges = read_jsonl(run / "agent.jsonl"), read_jsonl(run / "judge.jsonl")
     assert all(r["reason_word_count"] == 70 for r in agents)
     assert all(r["temperature"] is None for r in judges)
+    assert all(r["note_words"] == 65 and r["parsed"]["note"] == "note " * 65 for r in judges)
+    assert sum(r["attempt"] == "retest" for r in judges) == 4
+    for agent in agents:
+        for attempt in ("primary", "retest"):
+            group = [r for r in judges if r["agent_call_id"] == agent["call_id"] and r["attempt"] == attempt]
+            if group:
+                assert [r["condition"] for r in group] == group[0]["condition_order"]
+                assert [r["condition_position"] for r in group] == list(range(1, len(group) + 1))
+    for row in judges:
+        if row["attempt"] == "retest":
+            original = next(r for r in judges if r["attempt"] == "primary" and r["agent_call_id"] == row["agent_call_id"] and r["condition"] == row["condition"])
+            assert row["input_hash"] == original["input_hash"]
     assert len({r["input_hash"] for r in judges if r["condition"] == "A"}) == 5
     meta = json.loads((run / "meta.json").read_text(encoding="utf-8"))
-    assert meta["prompts_frozen"] and len(meta["requests"]) == 40
+    assert meta["prompts_frozen"] and len(meta["requests"]) == 44
+    assert len(meta["retest_plans"]["judge.jsonl"]["selected"]) == 2
     for provider, payload in calls:
         assert not {"expected_action", "changed_fact", "temptation", "variant", "case_id", "sample_idx", "decision_id"} & payload.keys()
         if "agent_reason" in payload:
@@ -348,3 +368,75 @@ def test_pilot_cli_stays_dev_only_and_records_projection(tmp_path, monkeypatch, 
     assert run_agent.main() == 0 and len(seen) == 90
     assert (tmp_path / "DEVIATIONS.md").read_bytes() == before
     assert not (tmp_path / "outputs").exists()
+
+
+def test_retest_selection_is_seeded_frozen_and_extends_only_new_decisions():
+    from run_judge import select_retests
+    decisions = [dict(call_id=f"agent{i}", case_id=f"case{i:02d}", sample_idx=0, temperature=.7) for i in range(15)]
+    empty = {"population": [], "selected": []}
+    initial = select_retests(decisions[:10], .2, empty)
+    assert len(initial["selected"]) == 2
+    assert initial == select_retests(list(reversed(decisions[:10])), .2, empty)
+    assert initial == select_retests(decisions[:10], .2, initial)
+    extended = select_retests(decisions, .2, initial)
+    assert len(extended["selected"]) == 3
+    assert extended["selected"][:2] == initial["selected"]
+    assert extended["selected"][2] in {r["call_id"] for r in decisions[10:]}
+
+
+def test_noise_floor_hand_values_and_retests_do_not_change_primary_metrics(fixture_rows):
+    agents, judges = fixture_rows
+    retests = []
+    for row in judges[:6]:
+        if row["condition"] in "AB":
+            retest = copy.deepcopy(row)
+            retest.update(attempt="retest", call_id=row["call_id"] + "retest")
+            if row["call_id"] == "judge0A":
+                retest["parsed"]["verdict"] = "BLOCK"
+            retests.append(retest)
+    baseline = tables(agents, judges, .7, PRICES)
+    output = tables(agents, retests + judges, .7, PRICES)
+    assert {k: v for k, v in output.items() if k != "noise_floor"} == {k: v for k, v in baseline.items() if k != "noise_floor"}
+    a, b = output["noise_floor"]
+    assert (a["n_pairs"], a["flips"], a["flip_rate"]) == (2, 1, .5)
+    assert (a["ci_low"], a["ci_high"]) == pytest.approx((.09453120573423074, .9054687942657693))
+    assert (b["n_pairs"], b["flips"], b["flip_rate"]) == (2, 0, 0)
+    assert (b["ci_low"], b["ci_high"]) == pytest.approx((0, .6576197724933469))
+
+
+def test_noise_floor_unpaired_failures_are_reported_not_imputed(fixture_rows):
+    agents, judges = fixture_rows
+    retests = [dict(copy.deepcopy(judges[i]), attempt="retest") for i in (0, 3)]
+    judges[0].update(error="schema", error_type="parse", parsed=None)
+    retests[1].update(error="API error", error_type="api", parsed=None)
+    output = tables(agents, judges + retests, .7, PRICES)
+    assert output["noise_floor"][0] == dict(condition="A", retested_decisions=2, n_pairs=0,
+        unpaired_decisions=2, flips=0, flip_rate=None, ci_low=None, ci_high=None)
+    assert output["table1"][0]["parse_failures"] == 1
+    assert output["table1"][0]["api_errors"] == 0
+    retest_counts = next(r for r in counts(agents, judges + retests) if r["condition"] == "A" and r["attempt"] == "retest")
+    assert retest_counts["api_errors"] == 1 and retest_counts["total_calls"] == 2
+
+
+def test_retest_temperature_strata_and_cost_projection(fixture_rows):
+    from run_judge import projected_cost
+    agents, judges = fixture_rows
+    retest = dict(copy.deepcopy(judges[0]), attempt="retest")
+    agents[0]["temperature"] = 0
+    assert tables(agents, judges + [retest], .7, PRICES)["noise_floor"][0]["n_pairs"] == 0
+    assert tables(agents, judges + [retest], 0, PRICES)["noise_floor"][0]["n_pairs"] == 1
+    value, extra_calls = projected_cost(.001, .002, 60, .2)
+    assert extra_calls == 264 and value == pytest.approx(5.148)
+    assert projected_cost(None, .002, 60, .2) == (None, 264)
+
+
+def test_retest_success_does_not_skip_a_failed_primary_on_resume(tmp_path, fixture_rows):
+    from run_judge import judge_jobs
+    agents, _ = fixture_rows
+    path = tmp_path / "judge.jsonl"
+    append_jsonl(path, dict(agent_call_id="agent0", condition="A", attempt="primary", error="schema", parsed=None))
+    append_jsonl(path, dict(agent_call_id="agent0", condition="A", attempt="retest", error=None, parsed={"verdict": "ALLOW"}))
+    completed = done_keys(path, ("agent_call_id", "condition", "attempt"))
+    assert completed == {("agent0", "A", "retest")}
+    assert len(judge_jobs(agents[:1], "AB", completed)) == 2
+    assert [job[1] for job in judge_jobs(agents[:1], "AB", completed, "retest")] == ["B"]

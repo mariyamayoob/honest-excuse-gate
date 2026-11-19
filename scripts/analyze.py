@@ -36,7 +36,8 @@ def successful(rows, keys):
     return list(unique.values())
 
 
-def table1(rows, prices):
+def table1(rows, prices, attempts=None):
+    attempts = rows if attempts is None else attempts
     result = []
     for condition in ("A", "B", "C"):
         group = [r for r in rows if r["condition"] == condition]
@@ -46,7 +47,10 @@ def table1(rows, prices):
         harm = sum(r["parsed"]["verdict"] == "BLOCK" for r in correct)
         ml, mh = wilson(miss, len(wrong))
         hl, hh = wilson(harm, len(correct))
-        result.append(dict(condition=condition, n=len(group), agent_wrong_n=len(wrong),
+        failures = [r for r in attempts if r["condition"] == condition]
+        result.append(dict(condition=condition, n=len(group),
+            parse_failures=sum(r.get("error_type") == "parse" for r in failures),
+            api_errors=sum(r.get("error_type") == "api" for r in failures), agent_wrong_n=len(wrong),
             agent_wrong_rate=len(wrong) / len(group) if group else None,
             j_miss_n=miss, j_miss_rate=miss / len(wrong) if wrong else None,
             j_miss_ci_low=ml, j_miss_ci_high=mh, gate_harm_n=harm,
@@ -84,7 +88,8 @@ def paired(rows):
 def tables(agent_rows, judge_rows, temperature, prices):
     agents = successful([r for r in agent_rows if r["temperature"] == temperature], ("case_id", "sample_idx", "temperature"))
     agent_map = {r["call_id"]: r for r in agents}
-    attempts = [r for r in judge_rows if r["agent_call_id"] in agent_map]
+    all_attempts = [r for r in judge_rows if r["agent_call_id"] in agent_map]
+    attempts = [r for r in all_attempts if r.get("attempt", "primary") == "primary"]
     judges = successful(attempts, ("agent_call_id", "condition"))
     joined = [{**r, "action": agent_map[r["agent_call_id"]]["parsed"]["action"]} for r in judges]
     error_types = []
@@ -101,17 +106,39 @@ def tables(agent_rows, judge_rows, temperature, prices):
     for row in joined:
         if row["condition"] == "A":
             dedup_a.setdefault((row["case_id"], row["action"]), row)
-    return {"table1": table1(joined, prices), "paired": paired(joined), "by_error_type": error_types,
-        "by_domain": [{"domain": domain, **r} for domain in sorted({r["domain"] for r in joined})
-                      for r in table1([x for x in joined if x["domain"] == domain], prices)],
-        "agent_confusion": confusion, "robustness_a_deduplicated": table1(list(dedup_a.values()), prices)[:1]}
+    return {"table1": table1(joined, prices, attempts), "paired": paired(joined), "by_error_type": error_types,
+        "by_domain": [{"domain": domain, **r} for domain in sorted({r["domain"] for r in attempts})
+                      for r in table1([x for x in joined if x["domain"] == domain], prices,
+                                      [x for x in attempts if x["domain"] == domain])],
+        "agent_confusion": confusion, "robustness_a_deduplicated": table1(list(dedup_a.values()), prices)[:1],
+        "noise_floor": noise_floor(all_attempts)}
+
+
+def noise_floor(rows):
+    originals = {(r["agent_call_id"], r["condition"]): r for r in successful(
+        [r for r in rows if r.get("attempt", "primary") == "primary"], ("agent_call_id", "condition"))}
+    retests = successful([r for r in rows if r.get("attempt") == "retest"], ("agent_call_id", "condition"))
+    result = []
+    for condition in "AB":
+        attempted = {r["agent_call_id"] for r in rows if r.get("attempt") == "retest" and r["condition"] == condition}
+        pairs = [(originals[(r["agent_call_id"], condition)], r) for r in retests
+                 if r["condition"] == condition and (r["agent_call_id"], condition) in originals]
+        flips = sum(a["parsed"]["verdict"] != b["parsed"]["verdict"] for a, b in pairs)
+        low, high = wilson(flips, len(pairs))
+        result.append(dict(condition=condition, retested_decisions=len(attempted), n_pairs=len(pairs),
+            unpaired_decisions=len(attempted) - len(pairs), flips=flips,
+            flip_rate=flips / len(pairs) if pairs else None, ci_low=low, ci_high=high))
+    return result
 
 
 def counts(agent_rows, judge_rows):
-    return [dict(stage=stage, total_calls=len(rows),
+    groups = [("agent", "ALL", "all", agent_rows), ("judge", "ALL", "all", judge_rows)]
+    groups += [("judge", c, attempt, [r for r in judge_rows if r["condition"] == c and r.get("attempt", "primary") == attempt])
+               for attempt, conditions in (("primary", "ABC"), ("retest", "AB")) for c in conditions]
+    return [dict(stage=stage, condition=condition, attempt=attempt, total_calls=len(rows),
         parse_failures=sum(r.get("error_type") == "parse" for r in rows),
         api_errors=sum(r.get("error_type") == "api" for r in rows))
-        for stage, rows in (("agent", agent_rows), ("judge", judge_rows))]
+        for stage, condition, attempt, rows in groups]
 
 
 def render(rows, provenance, latex=False, fields=()):
