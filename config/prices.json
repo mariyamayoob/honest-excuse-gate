@@ -1,10 +1,10 @@
 {
   "gpt-5.4-mini-2026-03-17": {
-    "input_per_mtok": null,
-    "output_per_mtok": null
+    "input_per_mtok": 0.75,
+    "output_per_mtok": 4.5
   },
   "claude-sonnet-5-5": {
-    "input_per_mtok": null,
-    "output_per_mtok": null
+    "input_per_mtok": 2.0,
+    "output_per_mtok": 10.0
   }
 }
