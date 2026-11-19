@@ -1,5 +1,9 @@
 {
-  "<model>": {
+  "gpt-5.4-mini-2026-03-17": {
+    "input_per_mtok": null,
+    "output_per_mtok": null
+  },
+  "claude-sonnet-5-5": {
     "input_per_mtok": null,
     "output_per_mtok": null
   }

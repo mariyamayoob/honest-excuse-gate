@@ -1,0 +1,92 @@
+"""Synchronous provider calls; callbacks persist every attempt before retrying."""
+
+from datetime import datetime, timezone
+import json
+import time
+
+import anthropic
+import openai
+
+
+def request_parameters(provider, model, system, user, schema, temperature, max_output_tokens=512, decision_id=None):
+    if provider == "openai":
+        return dict(model=model, instructions=system, input=user, temperature=temperature,
+            reasoning={"effort": "none"}, max_output_tokens=max_output_tokens, store=False,
+            text={"format": {"type": "json_schema", "name": "decision", "strict": True, "schema": schema}},
+            metadata={"decision_id": decision_id} if decision_id else {})
+    if provider != "anthropic":
+        raise ValueError("Provider must be openai or anthropic")
+    params = dict(model=model, system=system, messages=[{"role": "user", "content": user}],
+                  max_tokens=max_output_tokens, metadata={"user_id": decision_id} if decision_id else {})
+    if model == "claude-sonnet-5-5":
+        if temperature is not None:
+            raise ValueError("Sonnet 5.5 rejects temperature; use the recorded provider-controlled deviation")
+        params.update(thinking={"type": "between_tools"},
+                      output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}})
+    else:
+        params.update(temperature=temperature, thinking={"type": "disabled"},
+            tools=[{"name": "decision", "description": "Return the decision.", "input_schema": schema}],
+            tool_choice={"type": "tool", "name": "decision", "disable_parallel_tool_use": True})
+    return params
+
+
+def parse_output(response, provider, schema):
+    if provider == "openai":
+        if response.status != "completed":
+            raise ValueError("Response did not complete")
+        parsed = json.loads(response.output_text)
+    elif any(block.type == "tool_use" for block in response.content):
+        blocks = [block for block in response.content if block.type == "tool_use" and block.name == "decision"]
+        if response.stop_reason != "tool_use" or len(blocks) != 1:
+            raise ValueError("Expected one complete decision tool call")
+        parsed = blocks[0].input
+    else:
+        if response.stop_reason != "end_turn":
+            raise ValueError("Response did not complete")
+        parsed = json.loads("".join(block.text for block in response.content if block.type == "text"))
+    if not isinstance(parsed, dict) or set(parsed) != set(schema["required"]):
+        raise ValueError("Output fields differ from schema")
+    for key, spec in schema["properties"].items():
+        if not isinstance(parsed[key], str) or ("enum" in spec and parsed[key] not in spec["enum"]):
+            raise ValueError("Output values differ from schema")
+    # A long agent reason is valid and must reach the judge verbatim.
+    if "note" in parsed and len(parsed["note"].split()) > 40:
+        raise ValueError("Judge note exceeds 40 words")
+    return parsed
+
+
+def call(provider, model, system, user, schema, temperature, *, max_output_tokens=512,
+         decision_id=None, on_request=None, on_attempt=None):
+    params = request_parameters(provider, model, system, user, schema, temperature, max_output_tokens, decision_id)
+    if on_request:
+        on_request(params)
+    # SDK retries are disabled so no provider attempt escapes our log callback.
+    client = openai.OpenAI(max_retries=0, timeout=60) if provider == "openai" else anthropic.Anthropic(max_retries=0, timeout=60)
+    try:
+        for attempt in range(4):
+            result = dict(parsed=None, raw=None, input_tokens=None, output_tokens=None, latency_ms=None,
+                error=None, error_type=None, returned_model=None, fatal=False, attempt_idx=attempt,
+                timestamp_utc=datetime.now(timezone.utc).isoformat())
+            started = time.perf_counter()
+            try:
+                response = client.responses.create(**params) if provider == "openai" else client.messages.create(**params)
+                result.update(raw=response.model_dump(mode="json"), returned_model=response.model,
+                    input_tokens=response.usage.input_tokens if response.usage else None,
+                    output_tokens=response.usage.output_tokens if response.usage else None)
+                result["parsed"] = parse_output(response, provider, schema)
+            except (openai.APIError, anthropic.APIError) as exc:
+                temperature_error = "temperature" in str(exc).lower()
+                result.update(error="Provider rejected temperature; it was not dropped" if temperature_error else
+                              f"{type(exc).__name__} (HTTP {getattr(exc, 'status_code', 'unknown')})",
+                              error_type="api", fatal=temperature_error)
+                result["raw"] = {"error_class": type(exc).__name__, "status_code": getattr(exc, "status_code", None)}
+            except (ValueError, TypeError, AttributeError):
+                result.update(error="Response failed schema, completion or note-length validation", error_type="parse")
+            result["latency_ms"] = (time.perf_counter() - started) * 1000
+            if on_attempt:
+                on_attempt(result)
+            if result["error_type"] != "api" or result["fatal"] or attempt == 3:
+                return result
+            time.sleep(2**attempt)
+    finally:
+        client.close()
