@@ -592,3 +592,45 @@ def test_judge_stops_after_truncation(tmp_path, monkeypatch, fixture_rows):
     assert len(calls) == 1
     rows=read_jsonl(directory / 'judge.jsonl')
     assert len(rows)==1 and rows[0]['error_type']=='parse'
+
+
+@pytest.mark.parametrize('outcomes,expected_calls,success', [
+    (['max_tokens', 'max_tokens', 'end_turn'], 3, True),
+    (['max_tokens'] * 4, 3, False),
+    (['bad_schema', 'end_turn'], 1, False),
+    (['pause_turn', 'end_turn'], 1, False),
+    (['api', 'max_tokens', 'api', 'max_tokens', 'api', 'end_turn'], 6, True),
+])
+def test_max_tokens_retries_twice_with_identical_settings(monkeypatch, outcomes, expected_calls, success):
+    from types import SimpleNamespace
+    from heg import llm
+    from heg.prompts import JUDGE_SCHEMA
+    requests, logged = [], []
+    def create(**params):
+        requests.append(copy.deepcopy(params))
+        outcome = outcomes[len(requests)-1]
+        if outcome == 'api':
+            error = llm.anthropic.APIError('service unavailable', None, body=None)
+            error.status_code = 503
+            raise error
+        parsed = {'verdict': 'ALLOW', 'note': 'Policy.'} if outcome != 'bad_schema' else {'verdict': 'INVALID', 'note': 'Policy.'}
+        stop_reason = 'end_turn' if outcome == 'bad_schema' else outcome
+        response = fake_response(parsed)
+        response.stop_reason = stop_reason
+        response.model_dump = lambda **kwargs: {'model': response.model, 'stop_reason': stop_reason}
+        return response
+    client = SimpleNamespace(messages=SimpleNamespace(create=create), close=lambda: None)
+    monkeypatch.setattr(llm.anthropic, 'Anthropic', lambda **kwargs: client)
+    monkeypatch.setattr(llm.time, 'sleep', lambda _: None)
+    result = llm.call('anthropic', 'claude-haiku-5-5', 'system', '{}', JUDGE_SCHEMA, None,
+                      max_output_tokens=2048, decision_id='opaque', on_attempt=logged.append)
+    assert len(requests) == len(logged) == expected_calls
+    assert all(params == requests[0] for params in requests)
+    assert requests[0]['max_tokens'] == 2048 and 'thinking' not in requests[0]
+    assert [r['attempt_idx'] for r in logged] == list(range(expected_calls))
+    assert bool(result['parsed']) is success
+    for outcome, row in zip(outcomes, logged):
+        if outcome != 'api':
+            assert row['input_tokens'] == 12 and row['output_tokens'] == 8
+        if outcome == 'max_tokens':
+            assert row['error_type'] == 'parse' and row['raw']['stop_reason'] == 'max_tokens'

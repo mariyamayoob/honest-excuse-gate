@@ -43,3 +43,5 @@
 2026-11-19: First Haiku judge attempt aborted after ~460 calls: max_output_tokens=512 truncated adaptive-thinking responses (10 parse failures, B 6 / A 2 / C 2), creating condition-dependent missingness. The partial log is retained as judge_claude-haiku-5-5_aborted_max512.jsonl and excluded from analysis. Restarted from scratch with max_output_tokens=2048 and otherwise identical settings.
 
 2026-11-19: The preceding entry records the user-reported snapshot at the stop request. At process termination the retained partial log contained 790 attempts, 15 API errors, and 21 parse failures (A 4 / B 9 / C 8). All partial-log rows are excluded from the restarted analysis; their logged usage is retained for separate cost accounting. The restart will stop if any response reaches max_tokens at 2048.
+
+2026-11-19: Haiku restart (max_output_tokens=2048) hit one max_tokens truncation in 532 calls (condition B). Rather than restart, truncated responses (stop_reason max_tokens) are retried up to twice with identical settings; all attempts are logged. Pairs that never complete are reported per condition.

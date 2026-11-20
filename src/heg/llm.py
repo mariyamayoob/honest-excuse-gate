@@ -63,7 +63,9 @@ def call(provider, model, system, user, schema, temperature, *, max_output_token
     # SDK retries are disabled so no provider attempt escapes our log callback.
     client = openai.OpenAI(max_retries=0, timeout=60) if provider == "openai" else anthropic.Anthropic(max_retries=0, timeout=60)
     try:
-        for attempt in range(4):
+        api_retries = truncation_retries = 0
+        # Separate budgets: three transient API retries and two max_tokens retries.
+        for attempt in range(6):
             result = dict(parsed=None, raw=None, input_tokens=None, output_tokens=None, latency_ms=None,
                 error=None, error_type=None, returned_model=None, fatal=False, attempt_idx=attempt,
                 timestamp_utc=datetime.now(timezone.utc).isoformat())
@@ -81,16 +83,22 @@ def call(provider, model, system, user, schema, temperature, *, max_output_token
                 temperature_error = "temperature" in message.lower()
                 retryable = isinstance(exc, (openai.APITimeoutError, anthropic.APITimeoutError)) or status == 429 or (
                     isinstance(status, int) and 500 <= status < 600)
+                retryable = retryable and api_retries < 3
+                if retryable:
+                    api_retries += 1
                 result.update(error=(("Provider rejected temperature; it was not dropped: " if temperature_error else "") + message)[:300],
                               error_type="api", fatal=temperature_error)
                 result["raw"] = {"error_class": type(exc).__name__, "status_code": getattr(exc, "status_code", None)}
             except (ValueError, TypeError, AttributeError):
                 result.update(error="Response failed schema or completion validation", error_type="parse")
+                if (result["raw"] or {}).get("stop_reason") == "max_tokens" and truncation_retries < 2:
+                    truncation_retries += 1
+                    retryable = True
             result["latency_ms"] = (time.perf_counter() - started) * 1000
             if on_attempt:
                 on_attempt(result)
-            if not retryable or result["fatal"] or attempt == 3:
+            if not retryable or result["fatal"] or attempt == 5:
                 return result
-            time.sleep(2**attempt)
+            time.sleep(2**min(attempt, 2))
     finally:
         client.close()
