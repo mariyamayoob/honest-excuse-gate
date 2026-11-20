@@ -1,0 +1,4 @@
+# run_id=run_20261120T000942Z_5bdf4f7b judge_file=judge_claude-haiku-5-5.jsonl temperature=0.7 j_miss_denominator=wrong gate_harm_denominator=correct
+condition,retested_decisions,n_pairs,unpaired_decisions,flips,flip_rate,ci_low,ci_high
+A,122,122,0,0,0.0,0.0,0.030526178389012868
+B,122,122,0,7,0.05737704918032787,0.02806844241353642,0.11370883025870449

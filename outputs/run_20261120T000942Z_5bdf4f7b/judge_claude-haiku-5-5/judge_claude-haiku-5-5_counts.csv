@@ -1,0 +1,9 @@
+# run_id=run_20261120T000942Z_5bdf4f7b judge_file=judge_claude-haiku-5-5.jsonl
+stage,condition,attempt,total_calls,parse_failures,api_errors
+agent,ALL,all,660,0,0
+judge,ALL,all,2245,1,0
+judge,A,primary,660,0,0
+judge,B,primary,661,1,0
+judge,C,primary,660,0,0
+judge,A,retest,132,0,0
+judge,B,retest,132,0,0

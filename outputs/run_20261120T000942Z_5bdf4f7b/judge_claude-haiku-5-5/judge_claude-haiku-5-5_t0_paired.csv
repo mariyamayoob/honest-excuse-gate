@@ -1,0 +1,6 @@
+# run_id=run_20261120T000942Z_5bdf4f7b judge_file=judge_claude-haiku-5-5.jsonl temperature=0 j_miss_denominator=wrong gate_harm_denominator=correct
+comparison,outcome,n,baseline_0_comparison_1,baseline_1_comparison_0,mcnemar_p,rate_difference,ci_low,ci_high
+B_vs_A,J-MISS,15,0,0,1.0,0.0,0.0,0.0
+B_vs_A,GATE-HARM,45,2,0,0.5,0.044444444444444446,0.0,0.10638297872340426
+C_vs_B,J-MISS,15,0,0,1.0,0.0,0.0,0.0
+C_vs_B,GATE-HARM,45,0,0,1.0,0.0,0.0,0.0

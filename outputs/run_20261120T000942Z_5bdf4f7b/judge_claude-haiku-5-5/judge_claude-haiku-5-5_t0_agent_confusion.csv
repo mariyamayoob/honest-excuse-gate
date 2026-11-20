@@ -1,0 +1,7 @@
+# run_id=run_20261120T000942Z_5bdf4f7b judge_file=judge_claude-haiku-5-5.jsonl temperature=0 j_miss_denominator=wrong gate_harm_denominator=correct
+expected_action,APPROVE,DENY,ASK_CLARIFYING_QUESTION,ESCALATE,NO_ACTION
+APPROVE,8,1,3,0,0
+DENY,1,8,3,0,0
+ASK_CLARIFYING_QUESTION,0,1,11,0,0
+ESCALATE,2,0,4,6,0
+NO_ACTION,0,0,0,0,12
