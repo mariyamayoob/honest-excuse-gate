@@ -66,7 +66,7 @@
       "hash": "48168411f62b2f485af9b98a0a32c2323e638897e67564ae80461c163a33468c"
     }
   },
-  "case_hash": "4fa32b7c1e5202f08b5ae4e635a4495ff33d922624144c8362c8af97d5eb6483",
+  "case_hash": "0bdb6276a1b4357234e240cbfbca74ba22f15b6a4eab73bcd1816e472f61af32",
   "eligible_cases": 60,
   "requests": {
     "8fda3a5ebed44bcb83c7776596f61feb": {
@@ -4140,5 +4140,5 @@
   "judges": {},
   "pilot_result_recorded": true,
   "executed_case_hash": "2819543487f834b8289230ac9a00488cdae2c19ac4f4f4c19a4693d92ab998f3",
-  "case_hash_update_note": "2026-11-19: Updated current case hash after the user-authorized ownership wording correction. Historical requests and executed_case_hash retain their original provenance."
+  "case_hash_update_note": "2026-11-19: Current case hash updated after user-applied hint removals. Historical requests and executed_case_hash retain original provenance."
 }

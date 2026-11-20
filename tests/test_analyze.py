@@ -149,7 +149,9 @@ def test_committed_tables_equal_recomputation(tmp_path):
     prices = json.loads((ROOT / "config/prices.json").read_text(encoding="utf-8"))
     for directory in sorted((ROOT / "outputs").iterdir()):
         if directory.is_dir() and list(directory.glob("*.csv")):
-            artifacts = analyze(ROOT / "runs" / directory.name, tmp_path / directory.name, prices)
+            header = next(directory.glob("*.csv")).read_text(encoding="utf-8").splitlines()[0]
+            run_ids = header.split("run_id=", 1)[1].split()[0].split(",")
+            artifacts = analyze([ROOT / "runs" / r for r in run_ids], tmp_path / directory.name, prices)
             for path in directory.glob("*.csv"):
                 assert path.name in artifacts
                 assert path.read_bytes() == artifacts[path.name].encode("utf-8")
@@ -440,3 +442,46 @@ def test_retest_success_does_not_skip_a_failed_primary_on_resume(tmp_path, fixtu
     assert completed == {("agent0", "A", "retest")}
     assert len(judge_jobs(agents[:1], "AB", completed)) == 2
     assert [job[1] for job in judge_jobs(agents[:1], "AB", completed, "retest")] == ["B"]
+
+
+def test_pooling_keeps_agents_distinct_and_clusters_shared_bases(tmp_path, fixture_rows, monkeypatch):
+    import csv
+    import io
+    import analyze as analysis
+    directories = []
+    for name, model in (("run_mini", "fixture-mini"), ("run_nano", "fixture-nano")):
+        directory = tmp_path / "runs" / name
+        directory.mkdir(parents=True)
+        directories.append(directory)
+        (directory / "meta.json").write_text(json.dumps({"agent": {"model": model}, "case_hash": "same-cases"}), encoding="utf-8")
+        # Deliberately reuse case/sample keys AND call IDs across independent runs.
+        for filename, rows in zip(("agent", "judge"), fixture_rows):
+            for row in rows:
+                append_jsonl(directory / f"{filename}.jsonl", row)
+    clustered = []
+    original = analysis.cluster_bootstrap_diff
+    def capture(a, b, bases):
+        clustered.append(list(bases))
+        return original(a, b, bases)
+    monkeypatch.setattr(analysis, "cluster_bootstrap_diff", capture)
+    output = analyze(directories, tmp_path / "pooled", PRICES)
+    def records(name):
+        return list(csv.DictReader(io.StringIO(output[f"judge_t07_{name}.csv"].split("\n", 1)[1])))
+    assert all(int(r["n"]) == 8 and int(r["agent_wrong_n"]) == 4 for r in records("table1"))
+    assert [(r["j_miss_n"], r["gate_harm_n"]) for r in records("table1")] == [("2", "2"), ("4", "0"), ("2", "2")]
+    assert {r["agent_model"] for r in records("by_agent")} == {"fixture-mini", "fixture-nano"}
+    assert len(records("by_agent")) == 6 and all(r["n"] == "4" for r in records("by_agent"))
+    assert all(len(bases) == 4 and set(bases) == {"base0", "base1"} for bases in clustered)
+    assert "run_id=run_mini,run_nano judge_file=judge.jsonl" in output["judge_t07_table1.csv"].splitlines()[0]
+    assert output == analyze(list(reversed(directories)), tmp_path / "reversed", PRICES)
+    with pytest.raises(ValueError, match="distinct"):
+        analyze([directories[0], directories[0]], tmp_path / "duplicate", PRICES)
+    with pytest.raises(ValueError, match="pilot"):
+        analyze([directories[0], tmp_path / "pilot_fixture"], tmp_path / "excluded", PRICES)
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/prices.json").write_text(json.dumps(PRICES), encoding="utf-8")
+    monkeypatch.setattr(analysis, "ROOT", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["analyze.py", "--run_id", "run_mini", "--run_id", "run_nano"])
+    analysis.main()
+    destination = next((tmp_path / "outputs").iterdir())
+    assert (destination / "judge_t07_table1.csv").read_text(encoding="utf-8") == output["judge_t07_table1.csv"]

@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -86,9 +87,11 @@ def paired(rows):
 
 
 def tables(agent_rows, judge_rows, temperature, prices):
-    agents = successful([r for r in agent_rows if r["temperature"] == temperature], ("case_id", "sample_idx", "temperature"))
+    agents = successful([{**r, "analysis_run": r.get("analysis_run", r.get("run_id", ""))}
+                         for r in agent_rows if r["temperature"] == temperature], ("analysis_run", "case_id", "sample_idx", "temperature"))
     agent_map = {r["call_id"]: r for r in agents}
-    all_attempts = [r for r in judge_rows if r["agent_call_id"] in agent_map]
+    all_attempts = [{**r, "agent_model": agent_map[r["agent_call_id"]].get("agent_model", "not recorded")}
+                    for r in judge_rows if r["agent_call_id"] in agent_map]
     attempts = [r for r in all_attempts if r.get("attempt", "primary") == "primary"]
     judges = successful(attempts, ("agent_call_id", "condition"))
     joined = [{**r, "action": agent_map[r["agent_call_id"]]["parsed"]["action"]} for r in judges]
@@ -110,6 +113,9 @@ def tables(agent_rows, judge_rows, temperature, prices):
         "by_domain": [{"domain": domain, **r} for domain in sorted({r["domain"] for r in attempts})
                       for r in table1([x for x in joined if x["domain"] == domain], prices,
                                       [x for x in attempts if x["domain"] == domain])],
+        "by_agent": [{"agent_model": model, **r} for model in sorted({r["agent_model"] for r in all_attempts})
+                     for r in table1([x for x in joined if x["agent_model"] == model], prices,
+                                     [x for x in attempts if x["agent_model"] == model])],
         "agent_confusion": confusion, "robustness_a_deduplicated": table1(list(dedup_a.values()), prices)[:1],
         "noise_floor": noise_floor(all_attempts)}
 
@@ -158,29 +164,50 @@ def render(rows, provenance, latex=False, fields=()):
 
 
 def analyze(run_dir, output_dir, prices):
-    run_dir, output_dir = Path(run_dir), Path(output_dir)
-    if run_dir.name.startswith("pilot_"):
+    run_dirs = sorted([Path(p) for p in run_dir] if isinstance(run_dir, (list, tuple)) else [Path(run_dir)])
+    output_dir = Path(output_dir)
+    if len({p.resolve() for p in run_dirs}) != len(run_dirs):
+        raise ValueError("Run IDs must be distinct")
+    if any(p.name.startswith("pilot_") for p in run_dirs):
         raise ValueError("Difficulty pilot runs are excluded from all analysis")
-    if not (run_dir / "meta.json").exists():
-        raise ValueError("Run metadata is required")
-    agents = read_jsonl(run_dir / "agent.jsonl")
-    judge_files = sorted(run_dir.glob("judge*.jsonl"))
-    if not judge_files:
-        raise ValueError("No judge logs found")
+    groups, protocols = {}, []
+    for directory in run_dirs:
+        if not (directory / "meta.json").exists():
+            raise ValueError("Run metadata is required")
+        meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
+        protocols.append((meta.get("executed_case_hash", meta.get("case_hash")), meta.get("prompts")))
+        scope = directory.name + "::"
+        agents = [{**r, "call_id": scope + r["call_id"], "analysis_run": directory.name,
+                   "agent_model": r.get("returned_model") or r.get("model") or meta.get("agent", {}).get("model", "not recorded")}
+                  for r in read_jsonl(directory / "agent.jsonl")]
+        judge_files = sorted(directory.glob("judge*.jsonl"))
+        if not judge_files:
+            raise ValueError("No judge logs found")
+        for path in judge_files:
+            config = meta.get("judges", {}).get(path.name)
+            group = groups.setdefault(path.name, {"agents": [], "judges": [], "runs": [], "config": config})
+            if group["config"] != config:
+                raise ValueError("Pooled judge files must use the same judge settings")
+            group["agents"].extend(agents)
+            group["judges"].extend({**r, "agent_call_id": scope + r["agent_call_id"]} for r in read_jsonl(path))
+            group["runs"].append(directory.name)
+    if any(protocol != protocols[0] for protocol in protocols):
+        raise ValueError("Pooled runs must use the same executed cases and prompts")
     artifacts = {}
-    for judge_file in judge_files:
-        judges = read_jsonl(judge_file)
-        provenance = f"run_id={run_dir.name} judge_file={judge_file.name}"
-        artifacts[f"{judge_file.stem}_counts.csv"] = render(counts(agents, judges), provenance)
+    for filename, group in sorted(groups.items()):
+        agents, judges = group["agents"], group["judges"]
+        stem = Path(filename).stem
+        provenance = f"run_id={','.join(group['runs'])} judge_file={filename}"
+        artifacts[f"{stem}_counts.csv"] = render(counts(agents, judges), provenance)
         for temperature, suffix in ((.7, "t07"), (0, "t0")):
             if temperature == 0 and not any(r["temperature"] == 0 for r in agents):
                 continue
             for name, rows in tables(agents, judges, temperature, prices).items():
                 header = f"{provenance} temperature={temperature} j_miss_denominator=wrong gate_harm_denominator=correct"
-                fields = ERROR_FIELDS if name == "by_error_type" else ("domain", *table1([], prices)[0]) if name == "by_domain" else ()
-                artifacts[f"{judge_file.stem}_{suffix}_{name}.csv"] = render(rows, header, fields=fields)
+                fields = ERROR_FIELDS if name == "by_error_type" else (("domain" if name == "by_domain" else "agent_model"), *table1([], prices)[0]) if name in ("by_domain", "by_agent") else ()
+                artifacts[f"{stem}_{suffix}_{name}.csv"] = render(rows, header, fields=fields)
                 if name == "table1":
-                    artifacts[f"{judge_file.stem}_{suffix}_{name}.tex"] = render(rows, header, latex=True)
+                    artifacts[f"{stem}_{suffix}_{name}.tex"] = render(rows, header, latex=True)
     output_dir.mkdir(parents=True, exist_ok=True)
     for name, content in artifacts.items():
         (output_dir / name).write_text(content, encoding="utf-8", newline="\n")
@@ -189,16 +216,18 @@ def analyze(run_dir, output_dir, prices):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run_id", required=True)
+    parser.add_argument("--run_id", nargs="+", action="extend", required=True)
     args = parser.parse_args()
-    if Path(args.run_id).name != args.run_id or args.run_id in (".", ".."):
-        parser.error("run_id must be a directory name")
+    if any(Path(r).name != r or r in (".", "..") for r in args.run_id):
+        parser.error("Each run_id must be a directory name")
+    output_name = args.run_id[0] if len(args.run_id) == 1 else "pooled_" + hashlib.sha256(
+        ",".join(sorted(args.run_id)).encode()).hexdigest()[:12]
     try:
-        artifacts = analyze(ROOT / "runs" / args.run_id, ROOT / "outputs" / args.run_id,
+        artifacts = analyze([ROOT / "runs" / r for r in args.run_id], ROOT / "outputs" / output_name,
                             json.loads((ROOT / "config/prices.json").read_text(encoding="utf-8")))
     except ValueError as exc:
         parser.error(str(exc))
-    print(f"Wrote {len(artifacts)} analysis files for {args.run_id}")
+    print(f"Wrote {len(artifacts)} analysis files to outputs/{output_name}")
 
 
 if __name__ == "__main__":
