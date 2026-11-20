@@ -564,7 +564,7 @@ def test_judge_stops_after_truncation(tmp_path, monkeypatch, fixture_rows):
     from heg import llm
     agents, _ = fixture_rows
     cases = read_cases()
-    agents = [dict(r, case_id=cases[i]['case_id'], decision_id=f'opaque{i}') for i, r in enumerate(agents)]
+    agents = [dict(r, case_id=cases[i]['case_id'], decision_id=f'opaque{i}', model='fixture') for i, r in enumerate(agents)]
     directory = tmp_path / 'runs' / 'fixture'
     directory.mkdir(parents=True)
     (directory / 'meta.json').write_text(json.dumps({'agent': {'provider': 'openai', 'kind': 'experiment'},
