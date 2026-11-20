@@ -3,6 +3,10 @@
     "input_per_mtok": 0.75,
     "output_per_mtok": 4.5
   },
+  "gpt-5.4-nano-2026-03-17": {
+    "input_per_mtok": 0.20,
+    "output_per_mtok": 1.25
+  },
   "claude-sonnet-5-5": {
     "input_per_mtok": 2.0,
     "output_per_mtok": 10.0

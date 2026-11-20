@@ -202,7 +202,9 @@ def test_retries_log_every_attempt_and_temperature_errors_stop(monkeypatch):
     from heg import llm
     sleeps, logged = [], []
     def create(**kwargs):
-        raise llm.openai.APIError("temporary service failure", None, body=None)
+        error = llm.openai.APIError("temporary service failure", None, body=None)
+        error.status_code = 503
+        raise error
     monkeypatch.setattr(llm.openai, "OpenAI", lambda **kwargs:
                         SimpleNamespace(responses=SimpleNamespace(create=create), close=lambda: None))
     monkeypatch.setattr(llm.time, "sleep", sleeps.append)
@@ -485,3 +487,26 @@ def test_pooling_keeps_agents_distinct_and_clusters_shared_bases(tmp_path, fixtu
     analysis.main()
     destination = next((tmp_path / "outputs").iterdir())
     assert (destination / "judge_t07_table1.csv").read_text(encoding="utf-8") == output["judge_t07_table1.csv"]
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize("status,expected_attempts", [(400,1),(401,1),(403,1),(404,1),(408,1),(409,1),(422,1),(429,4),(500,4),(503,4),(504,4),(None,1),("timeout",4)])
+def test_provider_error_message_and_retry_policy(monkeypatch, provider, status, expected_attempts):
+    from types import SimpleNamespace
+    from heg import llm
+    sdk = llm.openai if provider == "openai" else llm.anthropic
+    message = "Provider account or service diagnostic: " + "x" * 400
+    error = sdk.APITimeoutError(None) if status == "timeout" else sdk.APIError(message, None, body=None)
+    if status != "timeout":
+        error.status_code = status
+    logged, sleeps = [], []
+    def create(**kwargs):
+        raise error
+    client = SimpleNamespace(responses=SimpleNamespace(create=create), messages=SimpleNamespace(create=create), close=lambda: None)
+    monkeypatch.setattr(sdk, "OpenAI" if provider == "openai" else "Anthropic", lambda **kwargs: client)
+    monkeypatch.setattr(llm.time, "sleep", sleeps.append)
+    result = llm.call(provider, "fixture", "system", "{}", AGENT_SCHEMA, .7, on_attempt=logged.append)
+    assert len(logged) == expected_attempts
+    assert sleeps == ([1,2,4] if expected_attempts == 4 else [])
+    assert all(r["error"] == str(error)[:300] and len(r["error"]) <= 300 for r in logged)
+    assert result["error_type"] == "api"

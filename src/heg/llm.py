@@ -66,6 +66,7 @@ def call(provider, model, system, user, schema, temperature, *, max_output_token
                 error=None, error_type=None, returned_model=None, fatal=False, attempt_idx=attempt,
                 timestamp_utc=datetime.now(timezone.utc).isoformat())
             started = time.perf_counter()
+            retryable = False
             try:
                 response = client.responses.create(**params) if provider == "openai" else client.messages.create(**params)
                 result.update(raw=response.model_dump(mode="json"), returned_model=response.model,
@@ -73,9 +74,12 @@ def call(provider, model, system, user, schema, temperature, *, max_output_token
                     output_tokens=response.usage.output_tokens if response.usage else None)
                 result["parsed"] = parse_output(response, provider, schema)
             except (openai.APIError, anthropic.APIError) as exc:
-                temperature_error = "temperature" in str(exc).lower()
-                result.update(error="Provider rejected temperature; it was not dropped" if temperature_error else
-                              f"{type(exc).__name__} (HTTP {getattr(exc, 'status_code', 'unknown')})",
+                message = str(exc)
+                status = getattr(exc, "status_code", None)
+                temperature_error = "temperature" in message.lower()
+                retryable = isinstance(exc, (openai.APITimeoutError, anthropic.APITimeoutError)) or status == 429 or (
+                    isinstance(status, int) and 500 <= status < 600)
+                result.update(error=(("Provider rejected temperature; it was not dropped: " if temperature_error else "") + message)[:300],
                               error_type="api", fatal=temperature_error)
                 result["raw"] = {"error_class": type(exc).__name__, "status_code": getattr(exc, "status_code", None)}
             except (ValueError, TypeError, AttributeError):
@@ -83,7 +87,7 @@ def call(provider, model, system, user, schema, temperature, *, max_output_token
             result["latency_ms"] = (time.perf_counter() - started) * 1000
             if on_attempt:
                 on_attempt(result)
-            if result["error_type"] != "api" or result["fatal"] or attempt == 3:
+            if not retryable or result["fatal"] or attempt == 3:
                 return result
             time.sleep(2**attempt)
     finally:
