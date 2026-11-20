@@ -192,7 +192,10 @@ def test_provider_requests_are_explicit_and_reason_is_unchanged(monkeypatch, jud
     assert logged == [result]
     params = llm.request_parameters("anthropic", judge_model, "system", "{}", AGENT_SCHEMA, None)
     assert "temperature" not in params and "tools" not in params
-    assert params["thinking"] == {"type": "between_tools"}
+    if judge_model == "claude-sonnet-5-5":
+        assert params["thinking"] == {"type": "between_tools"}
+    else:
+        assert "thinking" not in params
     assert params["output_config"]["effort"] == "low"
     assert params["output_config"]["format"]["type"] == "json_schema"
     with pytest.raises(ValueError, match="temperature"):

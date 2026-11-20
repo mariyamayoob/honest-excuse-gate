@@ -37,3 +37,5 @@
 2026-11-19: After the initial judge process exited with "File operation failed", provider errors were changed to retain their messages (at most 300 characters), and retries were limited to HTTP 429, HTTP 5xx and SDK timeouts. Other HTTP 4xx responses are not retried. Prompts, model settings, cases, and successful-pair resume keys are unchanged.
 
 2026-11-19: Exploratory second judge claude-haiku-5-5, pre-listed in PREREG as exploratory. Same decisions, conditions A/B/C, retest 0.2, settings as logged. Results are reported regardless of outcome and are not confirmatory.
+
+2026-11-19: Haiku five-decision smoke test rejected thinking.type.between_tools with HTTP 400 on all 15 A/B/C calls. Applied the user-predeclared fallback before any successful Haiku verdict: omit the thinking field (provider adaptive default), retaining low effort, native structured JSON, no temperature and no forced tool. Every actual request is saved in meta.json; rejected attempts remain in the append-only Haiku log and count as API errors. Repeat the five-decision smoke test, retaining successful verdicts for resume.

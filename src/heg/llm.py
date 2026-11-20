@@ -21,8 +21,10 @@ def request_parameters(provider, model, system, user, schema, temperature, max_o
     if model in ("claude-sonnet-5-5", "claude-haiku-5-5"):
         if temperature is not None:
             raise ValueError("Claude 5.5 uses provider-controlled temperature; omit temperature")
-        params.update(thinking={"type": "between_tools"},
-                      output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}})
+        params.update(output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}})
+        if model == "claude-sonnet-5-5":
+            params["thinking"] = {"type": "between_tools"}
+        # Haiku rejected between_tools in the smoke test; omit thinking as pre-declared.
     else:
         params.update(temperature=temperature, thinking={"type": "disabled"},
             tools=[{"name": "decision", "description": "Return the decision.", "input_schema": schema}],
