@@ -552,3 +552,43 @@ def test_selected_judge_file_has_isolated_outputs(tmp_path, fixture_rows, monkey
     assert original == analyze(directory, tmp_path / 'default_again', PRICES)
     with pytest.raises(ValueError, match='No judge log'):
         analyze(directory, output, PRICES, 'judge_absent.jsonl')
+    (directory / 'meta.json').write_text(json.dumps({'aborted_judges': {'judge_claude-haiku-5-5.jsonl': {}}}), encoding='utf-8')
+    with pytest.raises(ValueError, match='Aborted'):
+        analyze(directory, output, PRICES, 'judge_claude-haiku-5-5.jsonl')
+
+
+def test_judge_stops_after_truncation(tmp_path, monkeypatch, fixture_rows):
+    import run_judge
+    from run_agent import digest, prompt_records
+    from validate_cases import read_cases
+    from heg import llm
+    agents, _ = fixture_rows
+    cases = read_cases()
+    agents = [dict(r, case_id=cases[i]['case_id'], decision_id=f'opaque{i}') for i, r in enumerate(agents)]
+    directory = tmp_path / 'runs' / 'fixture'
+    directory.mkdir(parents=True)
+    (directory / 'meta.json').write_text(json.dumps({'agent': {'provider': 'openai', 'kind': 'experiment'},
+        'case_hash': digest(cases), 'prompts': prompt_records(), 'judges': {}, 'invocations': [], 'requests': {}}), encoding='utf-8')
+    for row in agents:
+        append_jsonl(directory / 'agent.jsonl', row)
+    (tmp_path / 'config').mkdir()
+    (tmp_path / 'config/prices.json').write_text('{}', encoding='utf-8')
+    monkeypatch.setattr(run_judge, 'ROOT', tmp_path)
+    monkeypatch.setattr(run_judge, 'run_path', lambda _: directory)
+    monkeypatch.setattr(run_judge, 'preflight', lambda *args: cases)
+    monkeypatch.setattr(run_judge, 'check_frozen', lambda: None)
+    calls = []
+    def truncated(*args, **kwargs):
+        calls.append(args)
+        result = dict(parsed=None, error='incomplete', error_type='parse', raw={'stop_reason': 'max_tokens'},
+                      returned_model='claude-haiku-5-5', input_tokens=100, output_tokens=2048)
+        kwargs['on_request']({'max_tokens': kwargs['max_output_tokens']})
+        kwargs['on_attempt'](result)
+        return result
+    monkeypatch.setattr(llm, 'call', truncated)
+    monkeypatch.setattr(sys, 'argv', ['run_judge.py', '--run_id', 'fixture', '--model', 'claude-haiku-5-5',
+        '--retest', '0.2', '--workers', '1', '--max_output_tokens', '2048', '--stop-on-truncation'])
+    assert run_judge.main() == 1
+    assert len(calls) == 1
+    rows=read_jsonl(directory / 'judge.jsonl')
+    assert len(rows)==1 and rows[0]['error_type']=='parse'

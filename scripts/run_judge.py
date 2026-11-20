@@ -9,6 +9,7 @@ from pathlib import Path
 import random
 import re
 import sys
+from threading import Event
 
 from dotenv import load_dotenv
 
@@ -58,6 +59,7 @@ def main():
     parser.add_argument("--conditions", default="A,B,C")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--limit", type=int, help="Smoke-test this many unfinished decisions; defer retests")
+    parser.add_argument("--stop-on-truncation", action="store_true", help="Stop scheduling calls if a response reaches its output limit")
     parser.add_argument("--max_output_tokens", type=int, default=512)
     parser.add_argument("--retest", type=float, help="Fraction re-judged under A and B (seed 0); inherited on resume")
     args = parser.parse_args()
@@ -99,6 +101,7 @@ def main():
         write_meta(directory / "meta.json", meta)
         done = done_keys(directory / filename, ("agent_call_id", "condition", "attempt"))
         jobs = judge_jobs(decisions, conditions, done)
+        truncated = Event()
         def execute(job):
             row, condition, attempt, order, position = job
             return invoke(directory, meta, filename, cases[row["case_id"]], row["sample_idx"], specification["temperature"],
@@ -108,7 +111,18 @@ def main():
                 attempt=attempt, condition_order=order, condition_position=position)
         def execute_group(group):
             # Sequential within a decision, parallel across decisions: logged order is actual order.
-            return [execute(job) for job in group]
+            results = []
+            for job in group:
+                if truncated.is_set():
+                    break
+                result = execute(job)
+                results.append(result)
+                raw = result.get("raw") or {}
+                if args.stop_on_truncation and (raw.get("stop_reason") == "max_tokens" or
+                        (raw.get("incomplete_details") or {}).get("reason") == "max_output_tokens"):
+                    truncated.set()
+                    print("Stopped: response reached max_output_tokens; no further calls will be scheduled.", flush=True)
+            return results
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
             groups = [list(group) for _, group in groupby(jobs, key=lambda job: job[0]["call_id"])]
             if args.limit is not None:

@@ -39,3 +39,7 @@
 2026-11-19: Exploratory second judge claude-haiku-5-5, pre-listed in PREREG as exploratory. Same decisions, conditions A/B/C, retest 0.2, settings as logged. Results are reported regardless of outcome and are not confirmatory.
 
 2026-11-19: Haiku five-decision smoke test rejected thinking.type.between_tools with HTTP 400 on all 15 A/B/C calls. Applied the user-predeclared fallback before any successful Haiku verdict: omit the thinking field (provider adaptive default), retaining low effort, native structured JSON, no temperature and no forced tool. Every actual request is saved in meta.json; rejected attempts remain in the append-only Haiku log and count as API errors. Repeat the five-decision smoke test, retaining successful verdicts for resume.
+
+2026-11-19: First Haiku judge attempt aborted after ~460 calls: max_output_tokens=512 truncated adaptive-thinking responses (10 parse failures, B 6 / A 2 / C 2), creating condition-dependent missingness. The partial log is retained as judge_claude-haiku-5-5_aborted_max512.jsonl and excluded from analysis. Restarted from scratch with max_output_tokens=2048 and otherwise identical settings.
+
+2026-11-19: The preceding entry records the user-reported snapshot at the stop request. At process termination the retained partial log contained 790 attempts, 15 API errors, and 21 parse failures (A 4 / B 9 / C 8). All partial-log rows are excluded from the restarted analysis; their logged usage is retained for separate cost accounting. The restart will stop if any response reaches max_tokens at 2048.

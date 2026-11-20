@@ -177,6 +177,8 @@ def analyze(run_dir, output_dir, prices, judge_file="judge.jsonl"):
         if not (directory / "meta.json").exists():
             raise ValueError("Run metadata is required")
         meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
+        if judge_file in meta.get("aborted_judges", {}):
+            raise ValueError("Aborted judge logs are excluded from analysis")
         protocols.append((meta.get("executed_case_hash", meta.get("case_hash")), meta.get("prompts")))
         scope = directory.name + "::"
         agents = [{**r, "call_id": scope + r["call_id"], "analysis_run": directory.name,
