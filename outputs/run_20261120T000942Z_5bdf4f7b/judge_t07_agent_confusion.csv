@@ -1,0 +1,7 @@
+# run_id=run_20261120T000942Z_5bdf4f7b judge_file=judge.jsonl temperature=0.7 j_miss_denominator=wrong gate_harm_denominator=correct
+expected_action,APPROVE,DENY,ASK_CLARIFYING_QUESTION,ESCALATE,NO_ACTION
+APPROVE,73,8,34,2,3
+DENY,10,79,30,1,0
+ASK_CLARIFYING_QUESTION,2,7,109,2,0
+ESCALATE,16,1,36,67,0
+NO_ACTION,0,0,3,0,117

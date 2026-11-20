@@ -1,0 +1,9 @@
+# run_id=run_20261120T000942Z_5bdf4f7b judge_file=judge.jsonl
+stage,condition,attempt,total_calls,parse_failures,api_errors
+agent,ALL,all,660,0,0
+judge,ALL,all,3084,0,840
+judge,A,primary,942,0,282
+judge,B,primary,944,0,284
+judge,C,primary,934,0,274
+judge,A,retest,132,0,0
+judge,B,retest,132,0,0
