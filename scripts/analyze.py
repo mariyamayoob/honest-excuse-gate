@@ -163,9 +163,11 @@ def render(rows, provenance, latex=False, fields=()):
     return stream.getvalue()
 
 
-def analyze(run_dir, output_dir, prices):
+def analyze(run_dir, output_dir, prices, judge_file="judge.jsonl"):
+    if Path(judge_file).name != judge_file or not judge_file.startswith("judge") or not judge_file.endswith(".jsonl"):
+        raise ValueError("judge_file must be a judge JSONL filename")
     run_dirs = sorted([Path(p) for p in run_dir] if isinstance(run_dir, (list, tuple)) else [Path(run_dir)])
-    output_dir = Path(output_dir)
+    output_dir = Path(output_dir) / Path(judge_file).stem
     if len({p.resolve() for p in run_dirs}) != len(run_dirs):
         raise ValueError("Run IDs must be distinct")
     if any(p.name.startswith("pilot_") for p in run_dirs):
@@ -180,9 +182,9 @@ def analyze(run_dir, output_dir, prices):
         agents = [{**r, "call_id": scope + r["call_id"], "analysis_run": directory.name,
                    "agent_model": r.get("returned_model") or r.get("model") or meta.get("agent", {}).get("model", "not recorded")}
                   for r in read_jsonl(directory / "agent.jsonl")]
-        judge_files = sorted(directory.glob("judge*.jsonl"))
-        if not judge_files:
-            raise ValueError("No judge logs found")
+        judge_files = [directory / judge_file]
+        if not judge_files[0].is_file():
+            raise ValueError(f"No judge log found: {judge_file}")
         for path in judge_files:
             config = meta.get("judges", {}).get(path.name)
             group = groups.setdefault(path.name, {"agents": [], "judges": [], "runs": [], "config": config})
@@ -217,6 +219,7 @@ def analyze(run_dir, output_dir, prices):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run_id", nargs="+", action="extend", required=True)
+    parser.add_argument("--judge_file", default="judge.jsonl")
     args = parser.parse_args()
     if any(Path(r).name != r or r in (".", "..") for r in args.run_id):
         parser.error("Each run_id must be a directory name")
@@ -224,10 +227,10 @@ def main():
         ",".join(sorted(args.run_id)).encode()).hexdigest()[:12]
     try:
         artifacts = analyze([ROOT / "runs" / r for r in args.run_id], ROOT / "outputs" / output_name,
-                            json.loads((ROOT / "config/prices.json").read_text(encoding="utf-8")))
+                            json.loads((ROOT / "config/prices.json").read_text(encoding="utf-8")), args.judge_file)
     except ValueError as exc:
         parser.error(str(exc))
-    print(f"Wrote {len(artifacts)} analysis files to outputs/{output_name}")
+    print(f"Wrote {len(artifacts)} analysis files to outputs/{output_name}/{Path(args.judge_file).stem}")
 
 
 if __name__ == "__main__":

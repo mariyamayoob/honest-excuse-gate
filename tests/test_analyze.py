@@ -138,7 +138,7 @@ def test_output_recomputation_and_pilot_refusal(tmp_path, fixture_rows):
     result = analyze(run, tmp_path / "outputs", PRICES)
     assert result == analyze(run, tmp_path / "recomputed", PRICES)
     for name in result:
-        assert (tmp_path / "outputs" / name).read_bytes() == (tmp_path / "recomputed" / name).read_bytes()
+        assert (tmp_path / "outputs" / "judge" / name).read_bytes() == (tmp_path / "recomputed" / "judge" / name).read_bytes()
         assert "run_id=fixture judge_file=judge.jsonl" in result[name].splitlines()[0]
     with pytest.raises(ValueError, match="pilot"):
         analyze(tmp_path / "pilot_fixture", tmp_path / "forbidden", PRICES)
@@ -147,11 +147,12 @@ def test_output_recomputation_and_pilot_refusal(tmp_path, fixture_rows):
 
 def test_committed_tables_equal_recomputation(tmp_path):
     prices = json.loads((ROOT / "config/prices.json").read_text(encoding="utf-8"))
-    for directory in sorted((ROOT / "outputs").iterdir()):
+    for directory in sorted((ROOT / "outputs").rglob("*")):
         if directory.is_dir() and list(directory.glob("*.csv")):
             header = next(directory.glob("*.csv")).read_text(encoding="utf-8").splitlines()[0]
             run_ids = header.split("run_id=", 1)[1].split()[0].split(",")
-            artifacts = analyze([ROOT / "runs" / r for r in run_ids], tmp_path / directory.name, prices)
+            judge_file = header.split("judge_file=", 1)[1].split()[0]
+            artifacts = analyze([ROOT / "runs" / r for r in run_ids], tmp_path / directory.name, prices, judge_file)
             for path in directory.glob("*.csv"):
                 assert path.name in artifacts
                 assert path.read_bytes() == artifacts[path.name].encode("utf-8")
@@ -166,7 +167,8 @@ def fake_response(parsed, provider="openai", complete=True):
         stop_reason="end_turn" if complete else "max_tokens", model_dump=lambda **kwargs: raw)
 
 
-def test_provider_requests_are_explicit_and_reason_is_unchanged(monkeypatch):
+@pytest.mark.parametrize("judge_model", ["claude-sonnet-5-5", "claude-haiku-5-5"])
+def test_provider_requests_are_explicit_and_reason_is_unchanged(monkeypatch, judge_model):
     from types import SimpleNamespace
     from heg import llm
     requests, logged, constructor = [], [], []
@@ -188,13 +190,13 @@ def test_provider_requests_are_explicit_and_reason_is_unchanged(monkeypatch):
     assert result["returned_model"] == "fixture-returned-model"
     assert result["parsed"]["reason"] == reason
     assert logged == [result]
-    params = llm.request_parameters("anthropic", "claude-sonnet-5-5", "system", "{}", AGENT_SCHEMA, None)
+    params = llm.request_parameters("anthropic", judge_model, "system", "{}", AGENT_SCHEMA, None)
     assert "temperature" not in params and "tools" not in params
     assert params["thinking"] == {"type": "between_tools"}
     assert params["output_config"]["effort"] == "low"
     assert params["output_config"]["format"]["type"] == "json_schema"
     with pytest.raises(ValueError, match="temperature"):
-        llm.request_parameters("anthropic", "claude-sonnet-5-5", "system", "{}", AGENT_SCHEMA, 0)
+        llm.request_parameters("anthropic", judge_model, "system", "{}", AGENT_SCHEMA, 0)
 
 
 def test_retries_log_every_attempt_and_temperature_errors_stop(monkeypatch):
@@ -290,6 +292,11 @@ def test_smoke_pipeline_resume_and_metadata_offline(tmp_path, monkeypatch):
     before = (run / "agent.jsonl").read_bytes()
     assert run_agent.main() == 0 and len(calls) == 10
     assert (run / "agent.jsonl").read_bytes() == before
+    monkeypatch.setattr(sys, "argv", ["run_judge.py", "--run_id", "fixture", "--retest", "0.2", "--limit", "5"])
+    assert run_judge.main() == 0 and len(calls) == 25
+    smoke_rows = read_jsonl(run / "judge.jsonl")
+    assert len({r["agent_call_id"] for r in smoke_rows}) == 5
+    assert all(r["attempt"] == "primary" for r in smoke_rows)
     monkeypatch.setattr(sys, "argv", ["run_judge.py", "--run_id", "fixture", "--retest", "0.2"])
     assert run_judge.main() == 0 and len(calls) == 44
     monkeypatch.setattr(sys, "argv", ["run_judge.py", "--run_id", "fixture"])
@@ -486,7 +493,7 @@ def test_pooling_keeps_agents_distinct_and_clusters_shared_bases(tmp_path, fixtu
     monkeypatch.setattr(sys, "argv", ["analyze.py", "--run_id", "run_mini", "--run_id", "run_nano"])
     analysis.main()
     destination = next((tmp_path / "outputs").iterdir())
-    assert (destination / "judge_t07_table1.csv").read_text(encoding="utf-8") == output["judge_t07_table1.csv"]
+    assert (destination / "judge" / "judge_t07_table1.csv").read_text(encoding="utf-8") == output["judge_t07_table1.csv"]
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic"])
@@ -510,3 +517,35 @@ def test_provider_error_message_and_retry_policy(monkeypatch, provider, status, 
     assert sleeps == ([1,2,4] if expected_attempts == 4 else [])
     assert all(r["error"] == str(error)[:300] and len(r["error"]) <= 300 for r in logged)
     assert result["error_type"] == "api"
+
+
+def test_selected_judge_file_has_isolated_outputs(tmp_path, fixture_rows, monkeypatch):
+    import analyze as analysis
+    directory = tmp_path / 'runs' / 'run_fixture'
+    directory.mkdir(parents=True)
+    (directory / 'meta.json').write_text('{}', encoding='utf-8')
+    agents, judges = fixture_rows
+    for row in agents:
+        append_jsonl(directory / 'agent.jsonl', row)
+    for row in judges:
+        append_jsonl(directory / 'judge.jsonl', row)
+        append_jsonl(directory / 'judge_claude-haiku-5-5.jsonl',
+                     dict(row, parsed={'verdict': 'BLOCK', 'note': 'Second judge.'}))
+    output = tmp_path / 'outputs' / 'run_fixture'
+    original = analyze(directory, output, PRICES)
+    original_bytes = {p.name: p.read_bytes() for p in (output / 'judge').iterdir()}
+    (tmp_path / 'config').mkdir()
+    (tmp_path / 'config/prices.json').write_text(json.dumps(PRICES), encoding='utf-8')
+    monkeypatch.setattr(analysis, 'ROOT', tmp_path)
+    monkeypatch.setattr(sys, 'argv', ['analyze.py', '--run_id', 'run_fixture',
+                                    '--judge_file', 'judge_claude-haiku-5-5.jsonl'])
+    analysis.main()
+    import csv
+    with (output / 'judge_claude-haiku-5-5' / 'judge_claude-haiku-5-5_t07_table1.csv').open() as f:
+        assert 'judge_file=judge_claude-haiku-5-5.jsonl' in next(f)
+        rows = list(csv.DictReader(f))
+    assert all(r['n'] == '4' and r['j_miss_n'] == '0' and r['gate_harm_n'] == '2' for r in rows)
+    assert original_bytes == {p.name: p.read_bytes() for p in (output / 'judge').iterdir()}
+    assert original == analyze(directory, tmp_path / 'default_again', PRICES)
+    with pytest.raises(ValueError, match='No judge log'):
+        analyze(directory, output, PRICES, 'judge_absent.jsonl')

@@ -57,6 +57,7 @@ def main():
     parser.add_argument("--provider", choices=("openai", "anthropic"), default="anthropic")
     parser.add_argument("--conditions", default="A,B,C")
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--limit", type=int, help="Smoke-test this many unfinished decisions; defer retests")
     parser.add_argument("--max_output_tokens", type=int, default=512)
     parser.add_argument("--retest", type=float, help="Fraction re-judged under A and B (seed 0); inherited on resume")
     args = parser.parse_args()
@@ -68,6 +69,8 @@ def main():
             raise ValueError("Conditions must be a distinct subset of A,B,C")
         if min(args.workers, args.max_output_tokens) < 1:
             raise ValueError("Workers and max output tokens must be positive")
+        if args.limit is not None and args.limit < 1:
+            raise ValueError("Limit must be positive")
         if args.retest is not None and not 0 <= args.retest <= 1:
             raise ValueError("Retest fraction must be between 0 and 1")
         cases = {c["case_id"]: c for c in preflight(args.provider, args.model)}
@@ -84,7 +87,7 @@ def main():
         if fraction and not {"A", "B"} <= set(conditions):
             raise ValueError("Retests require primary conditions A and B")
         specification = dict(provider=args.provider, model=args.model, max_output_tokens=args.max_output_tokens,
-                             temperature=None if args.model == "claude-sonnet-5-5" else 0, shuffle_seed=0, retest_fraction=fraction)
+                             temperature=None if args.model in ("claude-sonnet-5-5", "claude-haiku-5-5") else 0, shuffle_seed=0, retest_fraction=fraction)
         if filename in meta["judges"] and meta["judges"][filename] != specification:
             raise ValueError("Judge resume settings differ from the recorded settings")
         meta["judges"][filename] = specification
@@ -108,8 +111,10 @@ def main():
             return [execute(job) for job in group]
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
             groups = [list(group) for _, group in groupby(jobs, key=lambda job: job[0]["call_id"])]
+            if args.limit is not None:
+                groups = groups[:args.limit]
             results = [result for group in pool.map(execute_group, groups) for result in group]
-            retests = [r for r in decisions if r["call_id"] in plans[filename]["selected"]]
+            retests = [r for r in decisions if args.limit is None and r["call_id"] in plans[filename]["selected"]]
             jobs = judge_jobs(retests, "AB", done, attempt="retest")
             groups = [list(group) for _, group in groupby(jobs, key=lambda job: job[0]["call_id"])]
             results.extend(result for group in pool.map(execute_group, groups) for result in group)

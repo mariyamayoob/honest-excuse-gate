@@ -35,3 +35,5 @@
 2026-11-19: Judge calls failed with HTTP 400 on all requests from 00:24:13Z until the Anthropic account credit was topped up (~00:32Z); confirmed as an account limit because identical requests succeeded before and after. Failed attempts remain in the append-only log and are counted as API errors. A resume pass with identical settings judged the remaining decision–condition pairs; no pair was re-judged after a success.
 
 2026-11-19: After the initial judge process exited with "File operation failed", provider errors were changed to retain their messages (at most 300 characters), and retries were limited to HTTP 429, HTTP 5xx and SDK timeouts. Other HTTP 4xx responses are not retried. Prompts, model settings, cases, and successful-pair resume keys are unchanged.
+
+2026-11-19: Exploratory second judge claude-haiku-5-5, pre-listed in PREREG as exploratory. Same decisions, conditions A/B/C, retest 0.2, settings as logged. Results are reported regardless of outcome and are not confirmatory.

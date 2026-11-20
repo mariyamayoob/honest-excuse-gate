@@ -18,9 +18,9 @@ def request_parameters(provider, model, system, user, schema, temperature, max_o
         raise ValueError("Provider must be openai or anthropic")
     params = dict(model=model, system=system, messages=[{"role": "user", "content": user}],
                   max_tokens=max_output_tokens, metadata={"user_id": decision_id} if decision_id else {})
-    if model == "claude-sonnet-5-5":
+    if model in ("claude-sonnet-5-5", "claude-haiku-5-5"):
         if temperature is not None:
-            raise ValueError("Sonnet 5.5 rejects temperature; use the recorded provider-controlled deviation")
+            raise ValueError("Claude 5.5 uses provider-controlled temperature; omit temperature")
         params.update(thinking={"type": "between_tools"},
                       output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}})
     else:
