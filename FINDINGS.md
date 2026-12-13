@@ -166,7 +166,7 @@ This design has no retry, so J-CAUGHT-REPRO and J-CAUGHT-NEW do not apply. Count
 
 ## 9. Post hoc analyses (2026-12-12, not pre-registered, no new model calls)
 
-Computed from the same logs by `paper/arxiv/paper_extras.py`; see DEVIATIONS.md.
+Computed from the same logs by `scripts/paper_extras.py`; see DEVIATIONS.md.
 
 - **Error type:** every miss, both gates, all conditions, was an unneeded clarifying question. All 52 non-question wrong actions (28 approvals, 16 denials, 5 escalations, 3 hand-offs) were blocked in every condition.
 - **Concentration:** the 155 wrong decisions come from 26 of 60 cases; the 103 unneeded questions from 21 cases; the 28 wrong approvals from 4 cases.

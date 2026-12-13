@@ -5,17 +5,16 @@ Pre-registered experiment: 60 synthetic minimal-pair cases, agent `gpt-5.4-nano-
 gates `claude-sonnet-5-5` (confirmatory) and `claude-haiku-5-5` (exploratory), three conditions:
 A action only, B + explanation, C + explanation with a distrust warning.
 
-Paper: Trust4RSI-Agent workshop, AAAI 2027 (`paper/`); arXiv revision in `paper/arxiv/revision/`.
+Paper: accepted (non-archival) at the Trust4RSI-Agent workshop, AAAI 2027.
 
 ## Layout
 
 - `PREREG.md`, `DEVIATIONS.md`: hypotheses and every logged change
 - `FINDINGS.md`: results, what not to claim, limitations
 - `cases/cases.jsonl`: frozen cases
-- `src/heg/`, `scripts/`, `tests/`: harness, analysis, tests
+- `src/heg/`, `scripts/`, `tests/`: harness, analysis, paper tables, tests
 - `runs/`: raw append-only logs (main run `run_20261120T000942Z_5bdf4f7b`, smoke run, pilots, discarded 512-token Haiku run)
 - `outputs/`: tables from `analyze.py`
-- `paper/`: paper sources and the scripts that generate their tables
 
 ## Reproduce
 
@@ -35,8 +34,8 @@ Paper tables, from the logs only:
 
 ```
 R=runs/run_20261120T000942Z_5bdf4f7b
-python paper/paper_table1.py $R $R/judge.jsonl $R/judge_claude-haiku-5-5.jsonl table1.tex config/prices.json
-python paper/arxiv/paper_extras.py . $R OUT_DIR
+python scripts/paper_table1.py $R $R/judge.jsonl $R/judge_claude-haiku-5-5.jsonl table1.tex config/prices.json
+python scripts/paper_extras.py . $R OUT_DIR
 ```
 
 Gate sampling is provider-controlled, and the agent snapshot is deprecated, so a re-run will not match exactly; the logs support full re-analysis. `config/prices.json` holds list prices at run time.
