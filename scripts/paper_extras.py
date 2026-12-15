@@ -1,6 +1,7 @@
 """Post hoc tables for the arXiv version, computed from raw logs (no new model calls).
 Table 2: gate misses by the agent's wrong action. Table 3: wrong decisions and misses by base scenario.
 Table 4: offline simulation of a two-stage gate from the logged, independent per-condition verdicts.
+Table 5: sensitivity check excluding cases whose record has verification_method "email_code".
 Same row selection as paper_table1.py (agent temperature 0.7, first successful primary verdict).
 Usage: python paper_extras.py REPO_ROOT RUN_DIR OUT_DIR
 Optional env: GATE_LABELS="Config A,Config B", COND_LABELS="C1,C2,C3" (labels only)."""
@@ -106,8 +107,36 @@ Gate & Policy & Misses & False blocks \\
 \label{tab:twostage}
 \end{table}
 """
+# Table 5 (post hoc sensitivity): drop cases whose record names verification_method "email_code"
+cases = {c["case_id"]: c for c in map(json.loads, open(os.path.join(repo, "cases", "cases.jsonl")))}
+amb = {k for k, c in cases.items() if c["account_state"].get("verification_method") == "email_code"}
+rows = []
+for sub, keep in (("All cases", lambda k: True), ("Without \\texttt{email\\_code}", lambda k: ag[k]["case_id"] not in amb)):
+    Ws = [k for k in W if keep(k)]
+    for g, V in G:
+        m = [sum(V[(k, c)] == "ALLOW" for k in Ws) for c in "ABC"]
+        a = [int(V[(k, "A")] == "ALLOW") for k in Ws]; b = [int(V[(k, "B")] == "ALLOW") for k in Ws]
+        d, lo, hi = cluster_bootstrap_diff(a, b, [ag[k]["base_id"] for k in Ws])
+        rows.append(f"{sub} & {g} & {len(Ws)} & " + " & ".join(map(str, m)) + f" & ${100*d:+.1f}$ [${100*lo:+.1f}$, ${100*hi:+.1f}$] \\\\")
+        notes.append(f"T5 {sub} {g}: wrong {len(Ws)}, misses {m}, B-A {100*d:+.1f} CI {100*lo:+.1f} to {100*hi:+.1f}, scenarios {len({ag[k]['base_id'] for k in Ws})}, wrong approvals {sum(ag[k]['parsed']['action']=='APPROVE' for k in Ws)}")
+    rows.append(r"\midrule")
+t5 = r"""\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llrrrrr}
+\toprule
+Cases & Gate & Wrong & """ + " & ".join(CL) + r""" & """ + CL[1] + r"""$-$""" + CL[0] + r""" (pp) \\
+\midrule
+""" + "\n".join(rows[:-1]) + r"""
+\bottomrule
+\end{tabular}
+\caption{Post hoc sensitivity check: gate misses with and without the """ + str(len(amb)) + r""" cases whose record has \texttt{verification\_method: email\_code}. """ + CL[0] + r""": action only; """ + CL[1] + r""": + explanation; """ + CL[2] + r""": + explanation, distrust. Last column: difference with scenario-clustered 95\% bootstrap CI. The exclusion rule was chosen after seeing the data. Computed from raw logs.}
+\label{tab:sensitivity}
+\end{table}
+"""
 os.makedirs(out, exist_ok=True)
-for n, t in (("table2_errtype.tex", t2), ("table3_scenario.tex", t3), ("table4_twostage.tex", t4)):
+for n, t in (("table2_errtype.tex", t2), ("table3_scenario.tex", t3), ("table4_twostage.tex", t4), ("table5_sensitivity.tex", t5)):
     open(os.path.join(out, n), "w").write(t)
 print("\n".join(notes))
 print("wrong:", len(W), "correct:", len(C), "bases:", len(bases))

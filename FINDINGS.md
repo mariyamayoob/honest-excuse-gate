@@ -12,7 +12,7 @@ Main run: `run_20261120T000942Z_5bdf4f7b`. The agent log is `agent.jsonl`. Judge
 
 ## 2. Novelty against related work (verified this session)
 
-- **Khalifa et al., "Gaming the Judge: Unfaithful Chain of Thought Can Undermine Agent Evaluation", arXiv 2601.14691.**
+- **Khalifa et al., "Gaming the Judge: How Unfaithful Chain-of-Thought Can Undermine Agent Evaluation", Findings of EMNLP 2026 (arXiv 2601.14691).**
   - They rewrite agent reasoning adversarially and report up to 90% false-positive inflation.
   - They do not evaluate honest reasons of genuinely failed trajectories as a control, and they find that removing reasoning lowers judge recall.
   - We test honest, unmanipulated reasons in a closed-action pre-execution gate, and find no effect on a strong gate and a suggestive effect on a weak one.
@@ -173,4 +173,4 @@ Computed from the same logs by `scripts/paper_extras.py`; see DEVIATIONS.md.
 - **Retest flips:** Sonnet's 3 flips (condition A) are one correct case, all ALLOW→BLOCK. Haiku's 7 (condition B) go both ways: 4 toward ALLOW, 3 toward BLOCK.
 - **Label ambiguity:** in 12 of Haiku's 13 A→B flips toward ALLOW, the B note says `email_code` names a method, not a completed check.
 - **Two-stage gate (simulated, not in the arXiv revision):** showing the reason only after an action-only BLOCK is an OR of two verdicts. Haiku: misses 4→17 (+8.4 pts, cluster CI +1.9 to +19.7), false blocks 9→2. Sonnet: misses 0→0, false blocks 3→0. A live run would be needed before any claim.
-
+- **Sensitivity, excluding `email_code` cases** (rule chosen after seeing the data; 25 of 60 cases dropped, 61 wrong decisions left): Haiku misses A/B/C go from 4/14/10 to 4/1/0 (B−A −4.9 pts, cluster CI −16.1 to 0.0), and Sonnet's 3 distrust misses disappear. The observed increase in misses is concentrated entirely in cases containing the ambiguous `email_code` field, so some of those misses may be label disagreements. Blind relabeling would settle it.
